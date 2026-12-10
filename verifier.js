@@ -1,25 +1,13 @@
 import { createServer, request } from 'node:http'
-import { config, jsonHeaders } from './init.js'
-import { auth } from './auth.js'
+import { config } from './init.js'
+import { createClient, handleErrors } from './gataca.js'
 
-const auth_token = await auth(config, config.verificationTemplate)
-jsonHeaders.Authorization = auth_token
+const gataca = createClient(config, config.verificationTemplate)
 
 async function checkStatus(sessionId) {
-  const statusUrl = `${config.sessions_url}/${sessionId}`
-  const statusParams = {
-    method: 'GET',
-    headers: jsonHeaders
-  }
-  // console.log(statusUrl, JSON.stringify(statusParams, null, 1))
-  const statusResp = await fetch(statusUrl, statusParams)
-  if (statusResp.status == 403) {
-    const { auth } = await import('./auth.js')
-    jsonHeaders.Authorization = await auth(config, config.verificationTemplate)
-    return checkStatus(sessionId)
-  }
+  const statusResp = await gataca.request(`${config.sessions_url}/${sessionId}`)
   let status = 2
-  const json = await statusResp.json()
+  const json = await statusResp.json().catch(() => null)
   if (statusResp.status == 202) {
     status = 0
   }
@@ -35,52 +23,22 @@ async function checkStatus(sessionId) {
 }
 
 async function showVerifierPage(res) {
-  if (!jsonHeaders.Authorization) {
-    res.setHeader("Content-Type", "text/html")
-    res.writeHead(500)
-    res.end(`<!DOCTYPE html>
-<html>
- <meta charset="UTF-8">
- <title>Virhe</title>
- <h1>Tunnistustiedot eivät kelpaa!</h1>
- <p>Olisikohan ilmainen kokeilujakso päättynyt?</p>
-</html>`)
-    return false
-  }
-  const sessionsUrl = config.sessions_url
-  const sessionsBody = {
-    "ssiConfigId": config.verificationTemplate
-  }
-  const sessionsParams = {
+  const sessionsResp = await gataca.request(config.sessions_url, {
     method: 'POST',
-    headers: jsonHeaders,
-    body: JSON.stringify(sessionsBody)
-  }
-  // console.log(sessionsUrl, JSON.stringify(sessionsParams, null, 1))
-  const sessionsResp = await fetch(sessionsUrl, sessionsParams)
-  console.log(sessionsResp.status, sessionsUrl)
-  if (sessionsResp.status == 403) {
-    const { auth } = await import('./auth.js')
-    jsonHeaders.Authorization = await auth(config, config.verificationTemplate)
-    return showVerifierPage(res)
-  }
-  else if (sessionsResp.status == 400 || sessionsResp.status == 500) {
+    body: { "ssiConfigId": config.verificationTemplate }
+  })
+  if (!sessionsResp.ok) {
     const error = await sessionsResp.text()
-    console.error(error)
-    console.log(JSON.stringify(sessionsParams, null, 2))
+    console.error(`Creating a verification session failed: ${sessionsResp.status}`, error)
     res.setHeader("Content-Type", "text/plain")
-    res.writeHead(200)
+    res.writeHead(502)
     res.end(error)
     return false
   }
-  else if (sessionsResp != 200 || !json) {
-    console.log(JSON.stringify(sessionsParams, null, 2))
-  }
   const json = await sessionsResp.json()
-  console.log(JSON.stringify(json.data, null, 1))
   const sessionId = json.presentation_definition?.id
   const authRequest = json.authentication_request
-  console.log(sessionsResp.status, sessionId, authRequest)
+  console.log(sessionsResp.status, 'verification session', sessionId)
   res.setHeader("Content-Type", "text/html")
   res.writeHead(200)
   res.end(`<!DOCTYPE html>
@@ -203,7 +161,10 @@ const handleRequests = async function (req, res) {
   await showVerifierPage(res)
 }
 
-const server = createServer(handleRequests)
+// log in at startup so bad credentials show up in the log right away
+await gataca.login().catch(e => console.error(e.message))
+
+const server = createServer(handleErrors(handleRequests))
 server.listen(config.verifier_port, config.server_host, () => {
     console.log(`Verifier server is running on http://${config.server_host}:${config.verifier_port}`)
 })

@@ -13,9 +13,8 @@ export async function auth(config, template) {
     const resp = await fetch(config.login_url, params)
     // console.log(resp.status, JSON.stringify(params, null, 1))
     if (resp.status != 200) {
-        console.log(resp.status, JSON.stringify(params, null, 1))
-        const json = await resp.json()
-        console.log(json)
+        // don't log params: they contain the API password
+        console.error(`Gataca login failed for ${template}: ${resp.status}`, await resp.text())
         return false
     }
     const token = resp.headers.get('token')

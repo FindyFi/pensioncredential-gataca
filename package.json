@@ -7,6 +7,7 @@
   "scripts": {
     "issuer": "node issuer.js",
     "verifier": "node verifier.js",
-    "start": "npm run issuer & npm run verifier"
+    "start": "npm run issuer & npm run verifier",
+    "test": "node --test"
   }
 }

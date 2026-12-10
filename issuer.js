@@ -1,6 +1,9 @@
 import { createServer, request } from 'node:http'
 import { pensionCredential } from './credential.js'
-import {config, jsonHeaders } from './init.js'
+import { config } from './init.js'
+import { createClient, handleErrors } from './gataca.js'
+
+const gataca = createClient(config, config.template)
 
 const statusMap = {
   'PENDING': 0,
@@ -10,41 +13,24 @@ const statusMap = {
 }
 
 async function createOffer() {
-  const offerUrl = `${config.offer_url}`
-  const offerBody = {
-    "group": config.template
-  }
-  const offerParams = {
+  const resp = await gataca.request(config.offer_url, {
     method: 'POST',
-    headers: jsonHeaders,
-    body: JSON.stringify(offerBody)
-  }
-  // console.log(JSON.stringify(offerBody, null, 1))
-  // console.log(offerUrl, JSON.stringify(offerParams, null, 1))
-  const resp = await fetch(offerUrl, offerParams)
-  if (resp.status == 403) {
-    console.warn('Refreshing auth token')
-    const { auth } = await import('./auth.js')
-    jsonHeaders.Authorization = await auth(config, config.template)
-    return createOffer() // recursion, possible infinite loop!
+    body: { "group": config.template }
+  })
+  if (!resp.ok) {
+    console.error(`Credential offer failed: ${resp.status}`, await resp.text())
+    return null
   }
   const offer = await resp.json()
-  console.log(resp.status, JSON.stringify(offer, null, 2))
+  console.log(resp.status, 'credential offer', offer.credential_offer_uri)
   return offer
 }
 
 async function checkStatus(sessionId) {
-  const statusUrl = `${config.admin_url}/${sessionId}`
-  const statusParams = {
-    method: 'GET',
-    headers: jsonHeaders
-  }
-  // console.log(statusUrl, JSON.stringify(statusParams, null, 1))
-  const statusResp = await fetch(statusUrl, statusParams)
-  if (statusResp.status == 403) {
-    const { auth } = await import('./auth.js')
-    jsonHeaders.Authorization = await auth(config, config.template)
-    return checkStatus(sessionId) // recursion, possible infinite loop!
+  const statusResp = await gataca.request(`${config.admin_url}/${sessionId}`)
+  if (!statusResp.ok) {
+    console.error(`Status check failed: ${statusResp.status}`, await statusResp.text())
+    return { result: statusMap.INVALID }
   }
   const json = await statusResp.json()
   const status = json.status
@@ -53,39 +39,19 @@ async function checkStatus(sessionId) {
 }
 
 async function issueCredential(sessionId) {
-  const issueUrl = `${config.admin_url}/${sessionId}/credentials`
-  const issueBody = pensionCredential
-  const issueParams = {
+  const resp = await gataca.request(`${config.admin_url}/${sessionId}/credentials`, {
     method: 'PATCH',
-    headers: jsonHeaders,
-    body: JSON.stringify([issueBody])
-  }
-  // console.log(JSON.stringify(issueBody, null, 1))
-  // console.log(issueUrl, JSON.stringify(issueParams, null, 1))
-  const resp = await fetch(issueUrl, issueParams)
-  if (resp.status == 403) {
-    const { auth } = await import('./auth.js')
-    jsonHeaders.Authorization = await auth(config, config.template)
-    return issueCredential(sessionId) // recursion, possible infinite loop!
+    body: [pensionCredential]
+  })
+  if (!resp.ok) {
+    console.error(`Issuing failed: ${resp.status}`, await resp.text())
+    return
   }
   const processes = await resp.json()
   console.log(resp.status, JSON.stringify(processes, null, 2))
-
 }
 
 const handleRequests = async function (req, res) {
-  if (!jsonHeaders.Authorization) {
-    res.setHeader("Content-Type", "text/html")
-    res.writeHead(500)
-    res.end(`<!DOCTYPE html>
-<html>
- <meta charset="UTF-8">
- <title>Virhe</title>
- <h1>Tunnistustiedot eivät kelpaa!</h1>
- <p>Olisikohan ilmainen kokeilujakso päättynyt?</p>
-</html>`)
-    return false
-  }
   let match
   if (match = req.url.match(/^\/status\/(.*)/)) {
     const sessionId = match[1]
@@ -179,7 +145,10 @@ const handleRequests = async function (req, res) {
 </html>`)
 }
 
-const server = createServer(handleRequests);
+// log in at startup so bad credentials show up in the log right away
+await gataca.login().catch(e => console.error(e.message))
+
+const server = createServer(handleErrors(handleRequests));
 server.listen(config.issuer_port, config.server_host, () => {
     console.log(`Issuer server is running on http://${config.server_host}:${config.issuer_port}`);
 });
