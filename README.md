@@ -15,6 +15,18 @@ Test a [running instance](https://issuer.gataca.pensiondemo.findy.fi/) with the 
 ## Run locally
 Edit [config.json](config.json) and set your API id, API password, tenant ID, and issuance template name.
 
+Then start the issuer and the verifier with `npm run issuer` and `npm run verifier`.
+
+## Run on a server with pm2
+[ecosystem.config.cjs](ecosystem.config.cjs) runs the issuer and the verifier as two pm2 services. If one of them fails to start five times in a row, pm2 stops trying.
+
+```sh
+pm2 start ecosystem.config.cjs
+pm2 save
+```
+
+After changing the file, re-create the services with `pm2 delete ecosystem.config.cjs && pm2 start ecosystem.config.cjs && pm2 save`.
+
 ## Deploy to Azure
 Click on the button below and follow the wizard. You need your API id, API password, tenant ID, and issuance template name.
 
